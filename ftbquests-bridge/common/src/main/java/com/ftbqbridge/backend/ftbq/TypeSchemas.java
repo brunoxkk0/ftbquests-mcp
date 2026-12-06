@@ -13,8 +13,8 @@ import dev.ftb.mods.ftbquests.quest.reward.RewardType;
 import dev.ftb.mods.ftbquests.quest.reward.RewardTypes;
 import dev.ftb.mods.ftbquests.quest.task.TaskType;
 import dev.ftb.mods.ftbquests.quest.task.TaskTypes;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.ResourceLocation;
+import de.marhali.json5.Json5Object;
+import net.minecraft.resources.Identifier;
 
 /**
  * Best-effort type schema introspection for task/reward types.
@@ -36,9 +36,9 @@ public final class TypeSchemas {
     private static final long THROWAWAY_ID = 1L;
 
     public static JsonObject schema(String kind, String typeId) {
-        ServerQuestFile f = ServerQuestFile.INSTANCE;
+        ServerQuestFile f = (ServerQuestFile.exists() ? ServerQuestFile.getInstance() : null);
         if (f == null) throw ApiException.notLoaded();
-        ResourceLocation rl = ResourceLocation.parse(typeId);
+        Identifier rl = Identifier.parse(typeId);
 
         JsonObject out = new JsonObject();
         out.addProperty("typeId", typeId);
@@ -53,18 +53,18 @@ public final class TypeSchemas {
         if ("task".equals(kind)) {
             TaskType t = TaskTypes.TYPES.get(rl);
             if (t == null) throw ApiException.badRequest("unknown task type: " + typeId);
-            instance = t.createTask(THROWAWAY_ID, quest);
+            instance = t.create(THROWAWAY_ID, quest);
         } else if ("reward".equals(kind)) {
             RewardType t = RewardTypes.TYPES.get(rl);
             if (t == null) throw ApiException.badRequest("unknown reward type: " + typeId);
-            instance = t.createReward(THROWAWAY_ID, quest);
+            instance = t.create(THROWAWAY_ID, quest);
         } else {
             throw ApiException.badRequest("kind must be task|reward");
         }
 
         JsonObject defaults = new JsonObject();
         try {
-            CompoundTag tag = new CompoundTag();
+            Json5Object tag = new Json5Object();
             instance.writeData(tag, f.holderLookup());
             JsonElement el = QuestSerializer.nbtToJson(tag);
             if (el.isJsonObject()) defaults = el.getAsJsonObject();

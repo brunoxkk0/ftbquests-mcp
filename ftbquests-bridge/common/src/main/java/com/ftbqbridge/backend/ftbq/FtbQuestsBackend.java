@@ -8,8 +8,7 @@ import com.ftbqbridge.backend.ServerTaskExecutor;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.architectury.platform.Platform;
-import dev.ftb.mods.ftblibrary.util.NetworkHelper;
+import net.neoforged.neoforge.network.PacketDistributor;
 import dev.ftb.mods.ftbquests.net.CreateObjectResponseMessage;
 import dev.ftb.mods.ftbquests.net.DeleteObjectResponseMessage;
 import dev.ftb.mods.ftbquests.net.EditObjectResponseMessage;
@@ -23,7 +22,7 @@ import dev.ftb.mods.ftbquests.quest.QuestObjectType;
 import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.loot.RewardTable;
 import dev.ftb.mods.ftbquests.quest.translation.TranslationKey;
-import net.minecraft.nbt.CompoundTag;
+import de.marhali.json5.Json5Object;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,7 +35,7 @@ import java.util.Locale;
  * are filled in by Tasks 10-12.
  *
  * <p>API verified against ftb-quests 2101.1.31–2101.1.36 (issue #15; the 2101.1.27 API this was first
- * written for is gone): instance is {@code ServerQuestFile.INSTANCE};
+ * written for is gone): instance is {@code ServerQuestFile.getInstance()};
  * {@code ChapterGroup.getChapters()}, {@code Chapter.getQuests()}, {@code Quest.getX()/getY()/getShape()}
  * are getters (the underlying fields are private).
  */
@@ -50,13 +49,13 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject health() {
         // Liveness probe: computed WITHOUT the server-thread executor on purpose. The executor's call()
-        // throws notLoaded()/503 when ServerQuestFile.INSTANCE is null and blocks on the server thread —
+        // throws notLoaded()/503 when ServerQuestFile.getInstance() is null and blocks on the server thread —
         // but /health must answer 200 even while quests are still loading (reporting questsLoaded=false)
         // and must stay responsive even if the server thread is busy. Reading the static INSTANCE
         // reference for a null-check is safe enough for a health report.
         JsonObject o = new JsonObject();
         o.addProperty("ok", true);
-        o.addProperty("questsLoaded", ServerQuestFile.INSTANCE != null);
+        o.addProperty("questsLoaded", ServerQuestFile.exists());
         o.addProperty("protocolVersion", Protocol.PROTOCOL_VERSION);
         o.addProperty("loader", loaderName());
         o.addProperty("readOnly", FtbQuestsBridge.isReadOnly());
@@ -68,7 +67,7 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject questMap() {
         return exec.call(() -> {
-            ServerQuestFile f = ServerQuestFile.INSTANCE;
+            ServerQuestFile f = ServerQuestFile.getInstance();
             JsonObject root = new JsonObject();
             JsonArray groups = new JsonArray();
             for (ChapterGroup g : f.getChapterGroups()) {
@@ -98,7 +97,7 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject getChapter(String id) {
         return exec.call(() -> {
-            Chapter c = ServerQuestFile.INSTANCE.getChapter(QuestSerializer.parseHex(id));
+            Chapter c = ServerQuestFile.getInstance().getChapter(QuestSerializer.parseHex(id));
             if (c == null) throw ApiException.notFound("chapter " + id);
             JsonObject j = QuestSerializer.objectSummary(c);
             JsonArray quests = new JsonArray();
@@ -114,16 +113,16 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject getObject(String id) {
         return exec.call(() -> {
-            QuestObjectBase o = ServerQuestFile.INSTANCE.getBase(QuestSerializer.parseHex(id));
+            QuestObjectBase o = ServerQuestFile.getInstance().getBase(QuestSerializer.parseHex(id));
             if (o == null) throw ApiException.notFound(id);
-            return QuestSerializer.objectFull(o, ServerQuestFile.INSTANCE.holderLookup());
+            return QuestSerializer.objectFull(o, ServerQuestFile.getInstance().holderLookup());
         });
     }
 
     @Override public JsonArray searchQuests(String q, String type) {
         return exec.call(() -> {
             JsonArray out = new JsonArray();
-            ServerQuestFile.INSTANCE.forAllQuests(quest -> {
+            ServerQuestFile.getInstance().forAllQuests(quest -> {
                 if (q.isEmpty() || quest.getRawTitle().toLowerCase().contains(q.toLowerCase()))
                     out.add(QuestSerializer.objectSummary(quest));
             });
@@ -133,7 +132,7 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject getRewardTable(String id) {
         return exec.call(() -> {
-            RewardTable t = ServerQuestFile.INSTANCE.getRewardTable(QuestSerializer.parseHex(id));
+            RewardTable t = ServerQuestFile.getInstance().getRewardTable(QuestSerializer.parseHex(id));
             if (t == null) throw ApiException.notFound("reward table " + id);
             return QuestSerializer.objectSummary(t);
         });
@@ -142,7 +141,7 @@ public final class FtbQuestsBackend implements QuestBackend {
     // ---- Task 10: registry + type enumeration ----
     @Override public JsonArray searchRegistry(String kind, String query, int limit, int offset) {
         return exec.call(() -> RegistryReader.search(
-                ServerQuestFile.INSTANCE.server, kind, query, Math.min(Math.max(limit, 1), 500), Math.max(offset, 0)));
+                ServerQuestFile.getInstance().server, kind, query, Math.min(Math.max(limit, 1), 500), Math.max(offset, 0)));
     }
     @Override public JsonArray listTaskTypes()   { return exec.call(RegistryReader::taskTypes); }
     @Override public JsonArray listRewardTypes() { return exec.call(RegistryReader::rewardTypes); }
@@ -163,21 +162,21 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject createObject(String type, String parent, JsonObject properties, JsonObject extra) {
         return exec.call(() -> {
-            ServerQuestFile f = ServerQuestFile.INSTANCE;
+            ServerQuestFile f = ServerQuestFile.getInstance();
             QuestObjectType objType;
             try { objType = QuestObjectType.valueOf(type.toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException e) { throw ApiException.badRequest("unknown object type: " + type); }
             long parentId = (parent == null || parent.isBlank()) ? 1L : QuestSerializer.parseHex(parent);
 
             JsonObject extraJson = extra == null ? new JsonObject() : extra;
-            CompoundTag extraNbt = QuestSerializer.jsonToNbt(extraJson);
+            Json5Object extraNbt = QuestSerializer.jsonToNbt(extraJson);
             // Issue #11: a CHAPTER's group is read by BaseQuestFile.create() as extra.getLong("group").
             // The bridge receives the group as a hex string, which the JSON->NBT bridge stores as an
             // NBT *string*; getLong() ignores that and the chapter silently lands in the default
             // group. Re-encode it as the long id FTB expects.
             String groupHex = chapterGroupHex(objType, extraJson);
             long requestedGroup = groupHex.isBlank() ? 0L : QuestSerializer.parseHex(groupHex);
-            if (!groupHex.isBlank()) extraNbt.putLong("group", requestedGroup);
+            if (!groupHex.isBlank()) extraNbt.add("group", dev.ftb.mods.ftblibrary.json5.Json5Ops.INSTANCE.createLong(requestedGroup));
 
             QuestObjectBase o;
             try { o = f.create(f.newID(), objType, parentId, extraNbt); }
@@ -196,7 +195,7 @@ public final class FtbQuestsBackend implements QuestBackend {
             // The creation record carries the title as an initial translation (makeExtraCreationData),
             // so clients receive the object and its title in one packet. Same server-side create path
             // as FTB's own commands, which also broadcast to every player rather than editors only.
-            NetworkHelper.sendToAll(f.server, CreateObjectResponseMessage.create(o));
+            PacketDistributor.sendToAllPlayers(CreateObjectResponseMessage.create(o));
             persist(f);
 
             JsonObject result = QuestSerializer.objectFull(o, f.holderLookup());
@@ -211,27 +210,26 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject editObject(String id, JsonObject properties) {
         return exec.call(() -> {
-            ServerQuestFile f = ServerQuestFile.INSTANCE;
+            ServerQuestFile f = ServerQuestFile.getInstance();
             QuestObjectBase o = f.getBase(QuestSerializer.parseHex(id));
             if (o == null) throw ApiException.notFound(id);
             // Title text is applied via setRawTitle, not the NBT patch (issue #12); split it out first.
             TranslationFields text = TranslationFields.from(properties);
             // Merge the patch onto the object's current writeData NBT, preserving the exact NBT types
             // of untouched fields (only patched keys round-trip through JSON->NBT).
-            CompoundTag current = new CompoundTag();
+            Json5Object current = new Json5Object();
             o.writeData(current, f.holderLookup());
-            CompoundTag patch = QuestSerializer.jsonToNbt(text.remaining);
-            for (String key : patch.getAllKeys()) current.put(key, patch.get(key));
+            Json5Object patch = QuestSerializer.jsonToNbt(text.remaining);
+            for (String key : patch.keySet()) current.add(key, patch.get(key));
             o.readData(current, f.holderLookup());
             if (text.title != null) o.setRawTitle(text.title);
             o.editedFromGUIOnServer();
             f.clearCachedData(); f.markDirty();
-            NetworkHelper.sendToAll(f.server, new EditObjectResponseMessage(o));
+            PacketDistributor.sendToAllPlayers(new EditObjectResponseMessage(o));
             // The edit record only carries NBT; push the new title to clients the way FTB's own
             // UpdateTranslation edit does, so it shows up live rather than on the next login.
             if (text.title != null) {
-                NetworkHelper.sendToAll(f.server,
-                        SyncTranslationMessageToClient.create(o, f.getLocale(), TranslationKey.TITLE, text.title));
+                PacketDistributor.sendToAllPlayers(SyncTranslationMessageToClient.create(o, f.getLocale(), TranslationKey.TITLE, text.title));
             }
             persist(f);
             JsonObject result = QuestSerializer.objectFull(o, f.holderLookup());
@@ -242,7 +240,7 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public void deleteObject(String id) {
         exec.call(() -> {
-            ServerQuestFile f = ServerQuestFile.INSTANCE;
+            ServerQuestFile f = ServerQuestFile.getInstance();
             long oid = QuestSerializer.parseHex(id);
             QuestObjectBase obj = f.getBase(oid);
             if (obj == null) throw ApiException.notFound(id);
@@ -258,7 +256,7 @@ public final class FtbQuestsBackend implements QuestBackend {
             List<Long> ids = QuestTree.childrenFirst(obj, FtbQuestsBackend::children).stream()
                     .map(o -> o.id).toList();
             if (!f.deleteObjects(ids)) throw ApiException.internal("FTB Quests refused to delete " + id);
-            NetworkHelper.sendToAll(f.server, new DeleteObjectResponseMessage(ids));
+            PacketDistributor.sendToAllPlayers(new DeleteObjectResponseMessage(ids));
             persist(f);
             return null;
         });
@@ -270,7 +268,7 @@ public final class FtbQuestsBackend implements QuestBackend {
 
     @Override public JsonObject setDependency(String questId, String dependsOnId, boolean add) {
         return exec.call(() -> {
-            ServerQuestFile f = ServerQuestFile.INSTANCE;
+            ServerQuestFile f = ServerQuestFile.getInstance();
             Quest quest = f.getQuest(QuestSerializer.parseHex(questId));
             if (quest == null) throw ApiException.notFound("quest " + questId);
             QuestObjectBase dep = f.getBase(QuestSerializer.parseHex(dependsOnId));
@@ -278,7 +276,7 @@ public final class FtbQuestsBackend implements QuestBackend {
             if (add) quest.addDependency(depObj); else quest.removeDependency(depObj);
             quest.editedFromGUIOnServer();
             f.clearCachedData(); f.markDirty();
-            NetworkHelper.sendToAll(f.server, new EditObjectResponseMessage(quest));
+            PacketDistributor.sendToAllPlayers(new EditObjectResponseMessage(quest));
             persist(f);
             JsonObject o = new JsonObject();
             o.addProperty("questId", QuestSerializer.hex(quest.id));
@@ -289,7 +287,7 @@ public final class FtbQuestsBackend implements QuestBackend {
     }
 
     @Override public void save() {
-        exec.call(() -> { ServerQuestFile.INSTANCE.saveNow(); return null; });
+        exec.call(() -> { ServerQuestFile.getInstance().saveNow(); return null; });
     }
 
     /** Persist immediately when saveMode=immediate; otherwise leave the dirty flag for an explicit /save. */
@@ -322,11 +320,7 @@ public final class FtbQuestsBackend implements QuestBackend {
         result.add("warnings", arr);
     }
 
-    /** Architectury's Platform exposes isFabric()/isNeoForge()/isForge() (no getModLoader() on 13.0.8). */
     private static String loaderName() {
-        if (Platform.isFabric()) return "fabric";
-        if (Platform.isNeoForge()) return "neoforge";
-        if (Platform.isForge()) return "forge";
-        return "unknown";
+        return "neoforge";
     }
 }

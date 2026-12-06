@@ -7,15 +7,15 @@ import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.JsonOps;
 import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
+import de.marhali.json5.Json5Object;
+import dev.ftb.mods.ftblibrary.json5.Json5Ops;
+import de.marhali.json5.Json5Element;
 
 /**
  * Serializes FTB Quests objects to Gson for HTTP transport.
  *
  * <p>Serialization spike (resolved against ftb-quests 2101.1.27): an object's data is written via
- * {@code QuestObjectBase.writeData(CompoundTag, HolderLookup.Provider)} — it is NBT-based, NOT the
+ * {@code QuestObjectBase.writeData(Json5Object, HolderLookup.Provider)} — it is NBT-based, NOT the
  * Json5Object the plan speculated. We bridge NBT to Gson with a DataFixerUpper {@link Dynamic}
  * conversion ({@link NbtOps} -> {@link JsonOps}); this same bridge is reused on the write side.
  */
@@ -33,14 +33,14 @@ public final class QuestSerializer {
     }
 
     /** NBT -> Gson via DFU Dynamic conversion. */
-    public static JsonElement nbtToJson(Tag tag) {
-        return new Dynamic<>(NbtOps.INSTANCE, tag).convert(JsonOps.INSTANCE).getValue();
+    public static JsonElement nbtToJson(Json5Element tag) {
+        return new Dynamic<>(Json5Ops.INSTANCE, tag).convert(JsonOps.INSTANCE).getValue();
     }
 
-    /** Gson object -> NBT CompoundTag via DFU Dynamic conversion (the write-side mirror of nbtToJson). */
-    public static CompoundTag jsonToNbt(JsonObject json) {
-        Tag t = new Dynamic<>(JsonOps.INSTANCE, (JsonElement) json).convert(NbtOps.INSTANCE).getValue();
-        if (t instanceof CompoundTag c) return c;
+    /** Gson object -> NBT Json5Object via DFU Dynamic conversion (the write-side mirror of nbtToJson). */
+    public static Json5Object jsonToNbt(JsonObject json) {
+        Json5Element t = new Dynamic<>(JsonOps.INSTANCE, (JsonElement) json).convert(Json5Ops.INSTANCE).getValue();
+        if (t instanceof Json5Object c) return c;
         throw ApiException.badRequest("expected a JSON object");
     }
 
@@ -55,7 +55,7 @@ public final class QuestSerializer {
     /** Full object including its writeData NBT, converted to JSON for transport. */
     public static JsonObject objectFull(QuestObjectBase o, HolderLookup.Provider provider) {
         JsonObject j = objectSummary(o);
-        CompoundTag tag = new CompoundTag();
+        Json5Object tag = new Json5Object();
         o.writeData(tag, provider);
         j.add("data", nbtToJson(tag));
         return j;

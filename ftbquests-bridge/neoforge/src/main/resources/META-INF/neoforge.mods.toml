@@ -11,22 +11,15 @@ description = "Loopback HTTP+JSON bridge for authoring FTB Quests content, with 
 [[dependencies.ftbqbridge]]
 modId = "neoforge"
 type = "required"
-versionRange = "[21.1,)"
+versionRange = "[26.1,)"
 ordering = "NONE"
 side = "BOTH"
 
 [[dependencies.ftbqbridge]]
 modId = "minecraft"
 type = "required"
-versionRange = "[1.21.1,1.22)"
+versionRange = "[26.1.2,26.2)"
 ordering = "NONE"
-side = "BOTH"
-
-[[dependencies.ftbqbridge]]
-modId = "architectury"
-type = "required"
-versionRange = "[13.0,)"
-ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies.ftbqbridge]]

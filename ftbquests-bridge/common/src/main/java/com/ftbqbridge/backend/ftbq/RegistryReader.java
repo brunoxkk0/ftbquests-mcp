@@ -11,7 +11,7 @@ import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.effect.MobEffect;
@@ -28,7 +28,7 @@ import java.util.Map;
  * Enumerates Minecraft registries and FTB Quests task/reward types.
  *
  * <p>API verified against ftb-quests 2101.1.27: {@code TaskTypes.TYPES} / {@code RewardTypes.TYPES}
- * are {@code Map<ResourceLocation, TaskType/RewardType>}; {@code getDisplayName()} returns a Component.
+ * are {@code Map<Identifier, TaskType/RewardType>}; {@code getDisplayName()} returns a Component.
  * Built-in registries come from {@link BuiltInRegistries}; datapack-driven registries (biomes,
  * structures) come from {@code server.registryAccess()}; dimensions and advancements are server-managed
  * collections, not plain registries, so they are gathered from the {@link MinecraftServer} directly.
@@ -56,8 +56,8 @@ public final class RegistryReader {
             case "mob_effects"  -> entries(BuiltInRegistries.MOB_EFFECT);
             case "stats"        -> entries(BuiltInRegistries.CUSTOM_STAT); // ftbquests:stat resolves against CUSTOM_STAT
             // Datapack-driven registries: live on the server's registryAccess.
-            case "biomes"       -> entries(server.registryAccess().registryOrThrow(Registries.BIOME));
-            case "structures"   -> entries(server.registryAccess().registryOrThrow(Registries.STRUCTURE));
+            case "biomes"       -> entries(server.registryAccess().lookupOrThrow(Registries.BIOME));
+            case "structures"   -> entries(server.registryAccess().lookupOrThrow(Registries.STRUCTURE));
             // Server-managed collections that aren't plain registries.
             case "dimensions"   -> dimensionEntries(server);
             case "advancements" -> advancementEntries(server);
@@ -101,7 +101,7 @@ public final class RegistryReader {
     /** Adapt a Minecraft registry to (id, value) entries. */
     private static Iterable<Map.Entry<String, Object>> entries(Registry<?> reg) {
         List<Map.Entry<String, Object>> list = new ArrayList<>();
-        for (var e : reg.entrySet()) list.add(Map.entry(e.getKey().location().toString(), (Object) e.getValue()));
+        for (var e : reg.entrySet()) list.add(Map.entry(e.getKey().identifier().toString(), (Object) e.getValue()));
         return list;
     }
 
@@ -109,7 +109,7 @@ public final class RegistryReader {
     private static Iterable<Map.Entry<String, Object>> dimensionEntries(MinecraftServer server) {
         List<Map.Entry<String, Object>> list = new ArrayList<>();
         for (ServerLevel level : server.getAllLevels()) {
-            String id = level.dimension().location().toString();
+            String id = level.dimension().identifier().toString();
             list.add(Map.entry(id, (Object) id)); // no server-safe display name -> id fallback
         }
         return list;
@@ -139,7 +139,7 @@ public final class RegistryReader {
      */
     private static String localizedName(Object value) {
         return switch (value) {
-            case Item it          -> it.getDescription().getString();
+            case Item it          -> it.getName(it.getDefaultInstance()).getString();
             case Block bl         -> bl.getName().getString();
             case EntityType<?> et -> et.getDescription().getString();
             case MobEffect me     -> me.getDisplayName().getString();
@@ -149,7 +149,7 @@ public final class RegistryReader {
 
     public static JsonArray taskTypes() {
         JsonArray a = new JsonArray();
-        for (Map.Entry<ResourceLocation, TaskType> e : TaskTypes.TYPES.entrySet()) {
+        for (Map.Entry<Identifier, TaskType> e : TaskTypes.TYPES.entrySet()) {
             JsonObject o = new JsonObject();
             o.addProperty("typeId", e.getKey().toString());
             o.addProperty("namespace", e.getKey().getNamespace());
@@ -161,7 +161,7 @@ public final class RegistryReader {
 
     public static JsonArray rewardTypes() {
         JsonArray a = new JsonArray();
-        for (Map.Entry<ResourceLocation, RewardType> e : RewardTypes.TYPES.entrySet()) {
+        for (Map.Entry<Identifier, RewardType> e : RewardTypes.TYPES.entrySet()) {
             JsonObject o = new JsonObject();
             o.addProperty("typeId", e.getKey().toString());
             o.addProperty("namespace", e.getKey().getNamespace());

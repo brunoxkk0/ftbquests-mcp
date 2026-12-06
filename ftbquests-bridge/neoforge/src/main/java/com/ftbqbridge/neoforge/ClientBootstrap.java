@@ -12,7 +12,7 @@ import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /** Distribution-gated so a dedicated server never links Minecraft client classes. */
-@EventBusSubscriber(modid = Protocol.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = Protocol.MOD_ID, value = Dist.CLIENT)
 public final class ClientBootstrap {
     private ClientBootstrap() {}
 

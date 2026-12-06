@@ -13,7 +13,7 @@ final class ClientWindow {
     private ClientWindow() {}
 
     static void restore(long window) {
-        if (Platform.isWindows()) {
+        if (System.getProperty("os.name", "").startsWith("Windows")) {
             User32.INSTANCE.ShowWindow(handle(window), WinUser.SW_SHOWNOACTIVATE);
         } else {
             GLFW.glfwRestoreWindow(window);
@@ -21,7 +21,7 @@ final class ClientWindow {
     }
 
     static void minimize(long window) {
-        if (Platform.isWindows()) {
+        if (System.getProperty("os.name", "").startsWith("Windows")) {
             User32.INSTANCE.ShowWindow(handle(window), WinUser.SW_SHOWMINNOACTIVE);
         } else {
             GLFW.glfwIconifyWindow(window);

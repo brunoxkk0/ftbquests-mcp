@@ -13,7 +13,7 @@ import java.util.concurrent.*;
  * Marshals each backend operation onto the server main thread.
  *
  * <p>API note (verified against ftb-quests 2101.1.27): the server quest file is exposed as the
- * public static field {@code ServerQuestFile.INSTANCE} (there is no {@code getInstance()}/{@code exists()}
+ * public static field {@code (ServerQuestFile.exists() ? ServerQuestFile.getInstance() : null)} (there is no {@code getInstance()}/{@code exists()}
  * accessor on this build), and {@code ServerQuestFile.server} is the public {@link MinecraftServer}.
  */
 public final class MinecraftServerExecutor implements ServerTaskExecutor {
@@ -22,7 +22,7 @@ public final class MinecraftServerExecutor implements ServerTaskExecutor {
     public MinecraftServerExecutor(long timeoutMs) { this.timeoutMs = timeoutMs; }
 
     @Override public <T> T call(Callable<T> task) {
-        ServerQuestFile instance = ServerQuestFile.INSTANCE;
+        ServerQuestFile instance = (ServerQuestFile.exists() ? ServerQuestFile.getInstance() : null);
         if (instance == null) throw ApiException.notLoaded();
         MinecraftServer server = instance.server;
         CompletableFuture<T> fut = server.submit(() -> {

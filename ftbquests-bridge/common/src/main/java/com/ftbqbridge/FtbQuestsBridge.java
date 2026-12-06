@@ -10,7 +10,6 @@ import com.ftbqbridge.http.BridgeHandlers;
 import com.ftbqbridge.http.BridgeHttpServer;
 import com.ftbqbridge.http.JsonResponse;
 import com.ftbqbridge.http.Router;
-import dev.architectury.platform.Platform;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,7 +76,7 @@ public final class FtbQuestsBridge {
     private static void startHttp() {
         if (httpServer != null) return;
         try {
-            Path configDir = Platform.getConfigFolder();
+            Path configDir = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get();
             BridgeConfig cfg = BridgeConfig.load(configDir.resolve("ftbquests-bridge.json"));
             if (!cfg.enabled) { LOG.info("[ftbquests-bridge] disabled via config"); return; }
 
