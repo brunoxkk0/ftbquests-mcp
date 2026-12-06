@@ -7,10 +7,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.Window;
-import dev.ftb.mods.ftblibrary.ui.BlankPanel;
-import dev.ftb.mods.ftblibrary.ui.Panel;
-import dev.ftb.mods.ftblibrary.ui.ScreenWrapper;
-import dev.ftb.mods.ftblibrary.ui.Widget;
+import dev.ftb.mods.ftblibrary.client.gui.widget.BlankPanel;
+import dev.ftb.mods.ftblibrary.client.gui.widget.Panel;
+import dev.ftb.mods.ftblibrary.client.gui.widget.ScreenWrapper;
+import dev.ftb.mods.ftblibrary.client.gui.widget.Widget;
 import dev.ftb.mods.ftbquests.client.ClientQuestFile;
 import dev.ftb.mods.ftbquests.client.gui.quests.QuestPositionableButton;
 import dev.ftb.mods.ftbquests.client.gui.quests.QuestScreen;
@@ -20,7 +20,10 @@ import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.theme.QuestTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -125,7 +128,7 @@ public final class ClientVisuals implements VisualBackend {
                     captured.view.addProperty("sourceWidth", image.getWidth());
                     captured.view.addProperty("sourceHeight", image.getHeight());
                 }
-                byte[] png = output.asByteArray();
+                byte[] png = pngBytes(output);
                 checkWorkerDeadline(operation);
                 JsonObject imageJson = new JsonObject();
                 imageJson.addProperty("mimeType", "image/png");
@@ -169,6 +172,16 @@ public final class ClientVisuals implements VisualBackend {
         return scaled;
     }
 
+    private static byte[] pngBytes(NativeImage image) throws IOException {
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile("ftbqbridge", ".png");
+        try {
+            image.writeToFile(tmp);
+            return java.nio.file.Files.readAllBytes(tmp);
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
+    }
+
     private static void checkWorkerDeadline(CaptureOperation operation) throws TimeoutException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         if (System.nanoTime() >= operation.deadline) throw new TimeoutException();
@@ -184,7 +197,7 @@ public final class ClientVisuals implements VisualBackend {
 
     private JsonObject clientState() {
         JsonObject state = new JsonObject();
-        ClientQuestFile file = ClientQuestFile.INSTANCE;
+        ClientQuestFile file = ClientQuestFile.exists() ? ClientQuestFile.getInstance() : null;
         boolean worldLoaded = minecraft.level != null && minecraft.player != null && minecraft.getConnection() != null;
         boolean synchronizedQuests = file != null && ClientQuestFile.exists() && !file.isLoading() && file.selfTeamData != null;
         state.addProperty("clientAvailable", true);
@@ -221,7 +234,7 @@ public final class ClientVisuals implements VisualBackend {
 
     private JsonObject windowState() {
         Window window = minecraft.getWindow();
-        long handle = window.getWindow();
+        long handle = window.handle();
         JsonObject result = new JsonObject();
         result.addProperty("width", window.getWidth());
         result.addProperty("height", window.getHeight());
@@ -238,7 +251,7 @@ public final class ClientVisuals implements VisualBackend {
         if (operation.cleaned) return;
         try {
             requireLive(operation);
-            ClientQuestFile file = ClientQuestFile.INSTANCE;
+            ClientQuestFile file = ClientQuestFile.exists() ? ClientQuestFile.getInstance() : null;
             if (minecraft.level == null || minecraft.player == null || minecraft.getConnection() == null) {
                 throw error(503, "no_world", "A connected client world is required for quest captures");
             }
@@ -263,8 +276,7 @@ public final class ClientVisuals implements VisualBackend {
             operation.level = minecraft.level;
             operation.connection = minecraft.getConnection();
             operation.previousScreen = minecraft.screen;
-            operation.previousNoRender = minecraft.noRender;
-            operation.window = minecraft.getWindow().getWindow();
+            operation.window = minecraft.getWindow().handle();
             operation.wasMinimized = GLFW.glfwGetWindowAttrib(operation.window, GLFW.GLFW_ICONIFIED) != 0;
             operation.previousTheme = QuestTheme.setFallbackQuestObject(null);
             QuestTheme.setFallbackQuestObject(operation.previousTheme);
@@ -276,12 +288,10 @@ public final class ClientVisuals implements VisualBackend {
             // Preserve that object untouched; the disposable native screen owns any restore-resize.
             minecraft.screen = operation.screen;
             Window window = minecraft.getWindow();
-            operation.screen.init(minecraft, window.getGuiScaledWidth(), window.getGuiScaledHeight());
+            operation.screen.init(window.getGuiScaledWidth(), window.getGuiScaledHeight());
             configure(operation);
             requireLive(operation);
             if (operation.wasMinimized) ClientWindow.restore(operation.window);
-            // RenderFrameEvent is suppressed by this public flag, including on some minimized clients.
-            minecraft.noRender = false;
         } catch (Throwable failure) {
             finish(operation, null, apiFailure(failure), true);
         }
@@ -304,7 +314,7 @@ public final class ClientVisuals implements VisualBackend {
             if (window.getWidth() != operation.frameWidth || window.getHeight() != operation.frameHeight
                     || window.getGuiScaledWidth() != operation.guiWidth || window.getGuiScaledHeight() != operation.guiHeight) {
                 requireLive(operation);
-                operation.screen.resize(minecraft, window.getGuiScaledWidth(), window.getGuiScaledHeight());
+                operation.screen.resize(window.getGuiScaledWidth(), window.getGuiScaledHeight());
                 configure(operation);
             }
             operation.drawnThisFrame = false;
@@ -412,7 +422,7 @@ public final class ClientVisuals implements VisualBackend {
     public void afterFrame() {
         CaptureOperation operation = active.get();
         if (operation == null || operation.cleaned || operation.screen == null || !validateOrFinish(operation)) return;
-        if (!operation.drawnThisFrame) return;
+        if (!operation.drawnThisFrame || operation.capturing) return;
         NativeImage image = null;
         try {
             requireLive(operation);
@@ -422,11 +432,12 @@ public final class ClientVisuals implements VisualBackend {
                 throw error(409, "view_changed", "Native quest selection changed during capture");
             }
             JsonObject view = viewMetadata(operation);
-            image = Screenshot.takeScreenshot(minecraft.getMainRenderTarget());
-            requireLive(operation);
-            Capture capture = new Capture(image, view);
-            image = null;
-            finish(operation, capture, null, true);
+            operation.capturing = true;
+            // 26.x reads the framebuffer back asynchronously; restore and hand off in the callback.
+            Screenshot.takeScreenshot(minecraft.getMainRenderTarget(), taken -> {
+                if (operation.cleaned) { taken.close(); return; }
+                finish(operation, new Capture(taken, view), null, true);
+            });
         } catch (Throwable failure) {
             finish(operation, null, apiFailure(failure), true);
         } finally {
@@ -509,7 +520,7 @@ public final class ClientVisuals implements VisualBackend {
 
     private boolean sameWorld(CaptureOperation operation) {
         return minecraft.level == operation.level && minecraft.getConnection() == operation.connection
-                && minecraft.player != null && ClientQuestFile.INSTANCE == operation.file && ClientQuestFile.exists();
+                && minecraft.player != null && ClientQuestFile.exists() && ClientQuestFile.getInstance() == operation.file;
     }
 
     /** Only this method gives the PNG to the worker, and only after native state restoration. */
@@ -538,7 +549,7 @@ public final class ClientVisuals implements VisualBackend {
                             Panel content = findContentPanel(priorGui);
                             double scroll = content == null ? Double.NaN : content.getScrollY();
                             priorGui.questPanel.withPreservedPos(panel ->
-                                    previous.resize(minecraft, window.getGuiScaledWidth(), window.getGuiScaledHeight()));
+                                    previous.resize(window.getGuiScaledWidth(), window.getGuiScaledHeight()));
                             priorGui.updateGui(priorGui.width + 1, priorGui.height + 1, 0);
                             Panel restoredContent = findContentPanel(priorGui);
                             if (Double.isFinite(scroll) && restoredContent != null) {
@@ -546,14 +557,13 @@ public final class ClientVisuals implements VisualBackend {
                                 restoredContent.setScrollY(Math.min(scroll, max));
                             }
                         } else {
-                            previous.resize(minecraft, window.getGuiScaledWidth(), window.getGuiScaledHeight());
+                            previous.resize(window.getGuiScaledWidth(), window.getGuiScaledHeight());
                         }
                     }
                 } else if (operation.screen == null && minecraft.screen == operation.previousScreen && sameWorld) {
                     QuestTheme.setFallbackQuestObject(operation.previousTheme);
                 }
-                minecraft.noRender = operation.previousNoRender;
-                if (minecraft.getWindow().getWindow() == operation.window && !GLFW.glfwWindowShouldClose(operation.window)) {
+                if (minecraft.getWindow().handle() == operation.window && !GLFW.glfwWindowShouldClose(operation.window)) {
                     if (operation.wasMinimized) ClientWindow.minimize(operation.window);
                 }
                 if (capture != null && (!ownsScreen || !sameWorld || !restoreScreen
@@ -651,9 +661,9 @@ public final class ClientVisuals implements VisualBackend {
         volatile boolean workerDone;
         boolean started;
         boolean finishing;
-        boolean previousNoRender;
         boolean wasMinimized;
         boolean drawnThisFrame;
+        boolean capturing;
         int completedDraws;
         int targetZoom, settledDraws, fitLow, fitHigh, fitBest;
         boolean fitting, navigationApplied;
@@ -685,10 +695,10 @@ public final class ClientVisuals implements VisualBackend {
             try { super.tick(); }
             catch (Throwable failure) { finish(operation, null, apiFailure(failure), true); }
         }
-        @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
             if (!validateOrFinish(operation)) return;
             try {
-                super.render(graphics, operation.gui.width + 1, operation.gui.height + 1, partialTick);
+                super.extractRenderState(graphics, operation.gui.width + 1, operation.gui.height + 1, partialTick);
                 operation.drawnThisFrame = true;
             } catch (Throwable failure) {
                 finish(operation, null, apiFailure(failure), true);
@@ -704,22 +714,22 @@ public final class ClientVisuals implements VisualBackend {
             finish(operation, null, error(409, "player_input", "Player input interrupted native capture"), true);
             return true;
         }
-        @Override public boolean mouseClicked(double x, double y, int button) { return interrupt(); }
-        @Override public boolean mouseReleased(double x, double y, int button) {
+        @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) { return interrupt(); }
+        @Override public boolean mouseReleased(MouseButtonEvent event) {
             interrupt();
             Screen previous = operation.previousScreen;
             // An unhandled gameplay release lets MouseHandler clear its own button/key state.
-            return previous != null && minecraft.screen == previous && previous.mouseReleased(x, y, button);
+            return previous != null && minecraft.screen == previous && previous.mouseReleased(event);
         }
-        @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) { return interrupt(); }
+        @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) { return interrupt(); }
         @Override public boolean mouseScrolled(double x, double y, double dx, double dy) { return interrupt(); }
-        @Override public boolean keyPressed(int key, int scanCode, int modifiers) { return interrupt(); }
-        @Override public boolean keyReleased(int key, int scanCode, int modifiers) {
+        @Override public boolean keyPressed(KeyEvent event) { return interrupt(); }
+        @Override public boolean keyReleased(KeyEvent event) {
             interrupt();
             Screen previous = operation.previousScreen;
-            return previous != null && minecraft.screen == previous && previous.keyReleased(key, scanCode, modifiers);
+            return previous != null && minecraft.screen == previous && previous.keyReleased(event);
         }
-        @Override public boolean charTyped(char character, int modifiers) { return interrupt(); }
+        @Override public boolean charTyped(CharacterEvent event) { return interrupt(); }
         @Override public void onFilesDrop(java.util.List<java.nio.file.Path> paths) { interrupt(); }
     }
 

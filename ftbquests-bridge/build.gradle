@@ -12,8 +12,6 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 sourceSets {
     main {
         java.srcDirs = ["common/src/main/java", "neoforge/src/main/java"]
-        // shortcut: quest-book screenshot (client) code not ported to 26.1.2 yet; server API only.
-        java.exclude "com/ftbqbridge/client/**", "com/ftbqbridge/neoforge/ClientBootstrap.java"
         resources.srcDirs = ["neoforge/src/main/resources"]
     }
     test {
