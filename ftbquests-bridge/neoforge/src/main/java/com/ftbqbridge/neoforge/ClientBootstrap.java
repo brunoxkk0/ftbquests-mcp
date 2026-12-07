@@ -18,7 +18,8 @@ public final class ClientBootstrap {
 
     @SubscribeEvent
     public static void setup(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> {
+        // NeoForge 26 runs enqueueWork off the client thread; hop to it explicitly.
+        net.minecraft.client.Minecraft.getInstance().execute(() -> {
             ClientVisuals visuals = ClientVisuals.initialize();
             // RenderFrameEvent wraps GameRenderer.render — the same points Fabric hooks with a mixin.
             NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre e) -> visuals.beforeFrame());
